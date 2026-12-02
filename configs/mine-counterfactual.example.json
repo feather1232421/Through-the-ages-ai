@@ -1,0 +1,9 @@
+{
+  "report": "runs/your-evaluation-report.json",
+  "run_index": 0,
+  "action_index": null,
+  "rollouts": 1,
+  "seed_start": 9000000,
+  "max_index": 80,
+  "output_dir": "runs/analysis/mine-counterfactual"
+}

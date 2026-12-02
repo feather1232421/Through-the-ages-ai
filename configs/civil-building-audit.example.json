@@ -1,0 +1,4 @@
+{
+  "report": "runs/your-evaluation-report.json",
+  "output_dir": "runs/analysis/civil-building-audit"
+}

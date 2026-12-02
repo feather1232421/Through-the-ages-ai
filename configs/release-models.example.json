@@ -1,0 +1,22 @@
+{
+  "models": [
+    {
+      "id": "terminal-160",
+      "title": "Terminal 160 (low learning rate)",
+      "source": "runs/experiments/reward-branches-from32-2026-11-16/night-terminal-low-lr-from96-2026-11-18/checkpoint-iteration-160.pt",
+      "description": "Pure terminal reward; strongest of these candidates in the held-out direct comparison."
+    },
+    {
+      "id": "income-v2-128",
+      "title": "Income v2 128 (low learning rate)",
+      "source": "runs/experiments/reward-branches-from32-2026-11-16/night-income-v2-low-lr-from96-2026-11-18/checkpoint-iteration-128.pt",
+      "description": "Income-shaped alternative with different development behavior."
+    },
+    {
+      "id": "terminal-96",
+      "title": "Terminal 96 (original)",
+      "source": "runs/experiments/reward-branches-from32-2026-11-16/terminal-gae/checkpoint-iteration-96.pt",
+      "description": "Earlier reference model used in human play tests."
+    }
+  ]
+}

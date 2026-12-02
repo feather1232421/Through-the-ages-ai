@@ -1,0 +1,20 @@
+{
+  "version": "0.1-draft",
+  "decisions": 1080,
+  "source_records": {
+    "legacy-690": 690,
+    "economic-decisions": 7,
+    "rule-openings": 256,
+    "planning-decisions": 127
+  },
+  "annotated_decisions": 697,
+  "parent_groups": 310,
+  "data_file": "decisions.jsonl.gz",
+  "sha256": "c8b216f24dae410d47349d402dfa7606fa581dfc46d0181019e416fe8794fa91",
+  "input_sha256": {
+    "runs/analysis/keep/civil-card-memory/bc-deck-690.json.gz": "1e3b9e9850c2b0d9209eaa9286981f9302396827cd241ef93d56f164cf559219",
+    "runs/analysis/keep/economy-teaching-pairs-v1/dataset/manifest.json": "593cb45f6b002af3c0d21c0d7b365eab8025d7028e950334aa68edc067b78a50",
+    "runs/analysis/keep/rule-opening-256-v1/manifest.json": "8673b1e1455b20f8c2524e31b2335c8f758d51a30411c9f0344ad9bd3e42a6ce",
+    "runs/analysis/keep/planning-discovery-v1/candidates.jsonl": "8842cd04944d034bd7772c7256f0ce5a27dfc3a33ddee1bdd2df908a2471227c"
+  }
+}

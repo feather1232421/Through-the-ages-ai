@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.pytest_tmp/
+/.pytest_*/
+/.pytest-*/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local configuration
+.env
+.env.*
+!.env.example
+/configs/*.json
+!/configs/*.example.json
+!/configs/paths.sample.json
+!/configs/paths.sample.json
+/.codex/config.toml
+/docs/resume-technical-audit.md
+
+# Original reference material and generated artifacts
+/rule-book/
+/runs/
+/assets/raw/
+/assets/generated/
+/tta/
+/handoff.md
+
+# Future web dependencies and build output
+node_modules/
+/web/dist/
+
+# Local account database (including SQLite journal files)
+/data/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
