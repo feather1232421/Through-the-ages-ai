@@ -2,4 +2,4 @@
 from release_launcher import main
 
 if __name__ == "__main__":
-    main(lobby=True)
+    main()

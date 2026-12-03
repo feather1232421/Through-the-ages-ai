@@ -4,7 +4,9 @@
 
 ## 和朋友开房
 
-房主拿到 Windows 联机包（ThroughTheAgesHost-Windows-x64.zip）后，解压并双击 **ThroughTheAgesHost.exe**。把启动窗口显示的局域网地址发给朋友，大家在浏览器里注册这台服务器上的用户名和密码，加入同一房间，准备后开局。朋友无需安装客户端或填写邮箱。[开房、导出和回放说明书](docs/hosting.md)
+联机和本机热座共用一个程序。房主拿到 Windows 开服包（ThroughTheAgesHost-Windows-x64.zip）后，解压并双击 **ThroughTheAgesHost.exe**。把启动窗口显示的局域网地址发给朋友，大家在浏览器里注册这台服务器上的用户名和密码，加入同一房间，准备后开局。朋友无需安装客户端或填写邮箱。[开房、导出和回放说明书](docs/hosting.md)
+
+单机游玩时，在大厅登录页点 **进入本机热座／本地测试**。要挑战 PPO，再从同一 Release 下载 `peace-sota.pt`，通过 **打开模型目录** 放入文件，回到网页选择 **Peace SOTA**。随机 AI 和规则 AI 随程序提供。
 
 终局时点 **导出对局** 保存 JSONL。大厅里的 **载入对局回放** 可以逐步复盘。准备分享时可勾选 **导出时隐藏昵称**。回放包含完整牌序和隐藏手牌，分享前请和同桌玩家商量。
 
@@ -34,14 +36,15 @@ cd ..
 
 ### 构建 Windows 联机包
 
-使用 Windows x64 Python 环境安装 `.[web]` 和 PyInstaller，在 `web/` 执行 `npm ci` 后从仓库根目录运行以下命令。
+使用 Windows x64 Python 环境，在 `web/` 执行一次 `npm ci`，然后从仓库根目录构建。
 
 ```powershell
-.\.venv\Scripts\python -m pip install pyinstaller
+.\.venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python -m pip install -e ".[web]" pyinstaller
 .\scripts\build_windows_host.ps1 -PythonPath .\.venv\Scripts\python.exe
 ```
 
-脚本打印 ZIP 的位置和 SHA-256。压缩包内附开服程序、许可和玩家手册。维护者构建带模型的本机客户端时，使用 `scripts/build_windows_release.ps1` 及 `configs/release-models.example.json`。
+如需同时发布权重，可额外传入 `-Config <模型配置文件>`，格式见 [release-models.example.json](configs/release-models.example.json)。脚本打印本次附件目录和 SHA-256。程序 ZIP 内含 CPU 推理运行库、玩家手册和许可，导出的每个 `.pt` 单独放在 ZIP 旁。
 
 ## 许可
 

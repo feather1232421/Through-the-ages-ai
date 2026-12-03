@@ -28,12 +28,12 @@ def frontend_root() -> Path:
     return bundle_root() / "web" / "dist"
 
 
-def main(*, lobby: bool = False) -> None:
+def main() -> None:
     parser = argparse.ArgumentParser(description="Host a Through the Ages game")
     parser.add_argument("--model", help="model id from models/manifest.json")
     parser.add_argument("--list-models", action="store_true")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--host", default="0.0.0.0" if lobby else "127.0.0.1",
+    parser.add_argument("--host", default="0.0.0.0",
                         help="bind address; use a LAN address only with trusted players")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
@@ -41,7 +41,7 @@ def main(*, lobby: bool = False) -> None:
     root = bundle_root()
     frontend = frontend_root()
     models_dir = Path(os.environ.setdefault("TTA_MODELS_DIR", str(root / "models")))
-    models = list(installed_models(models_dir).values()) if not lobby else []
+    models = list(installed_models(models_dir).values())
     if args.list_models:
         for model in models:
             print(f"{model.cli_id}: {model.title}")
@@ -67,18 +67,17 @@ def main(*, lobby: bool = False) -> None:
     os.environ["TTA_FRONTEND_DIST"] = str(frontend)
     os.environ["TTA_DB_PATH"] = str(root / "data" / "tta.sqlite3")
     local_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
-    local_url = f"http://{local_host}:{args.port}/" + ("" if lobby else "?local=1")
-    if lobby:
-        if args.host == "0.0.0.0":
-            try:
-                addresses = sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-                                    if not a[4][0].startswith("127.")})
-            except OSError:
-                addresses = []
-        else:
-            addresses = [args.host] if local_host != "127.0.0.1" else []
-        for address in addresses:
-            print(f"Friends on this network: http://{address}:{args.port}/", flush=True)
+    local_url = f"http://{local_host}:{args.port}/"
+    if args.host == "0.0.0.0":
+        try:
+            addresses = sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                                if not a[4][0].startswith("127.")})
+        except OSError:
+            addresses = []
+    else:
+        addresses = [args.host] if local_host != "127.0.0.1" else []
+    for address in addresses:
+        print(f"Friends on this network: http://{address}:{args.port}/", flush=True)
     if not args.no_browser:
         def open_when_ready() -> None:
             for _ in range(60):
