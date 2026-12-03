@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 import socket
@@ -13,6 +12,8 @@ import time
 import webbrowser
 
 import uvicorn
+
+from tta.server.model_catalog import installed_models
 
 
 def bundle_root() -> Path:
@@ -27,16 +28,6 @@ def frontend_root() -> Path:
     return bundle_root() / "web" / "dist"
 
 
-def load_models(path: Path) -> list[dict[str, str]]:
-    models = json.loads(path.read_text(encoding="utf-8"))["models"]
-    if not models or any(not all(key in model for key in ("id", "title", "file"))
-                         for model in models):
-        raise ValueError("model manifest must contain id, title and file for each model")
-    if len({model["id"] for model in models}) != len(models):
-        raise ValueError("duplicate model id")
-    return models
-
-
 def main(*, lobby: bool = False) -> None:
     parser = argparse.ArgumentParser(description="Host a Through the Ages game")
     parser.add_argument("--model", help="model id from models/manifest.json")
@@ -49,23 +40,19 @@ def main(*, lobby: bool = False) -> None:
 
     root = bundle_root()
     frontend = frontend_root()
-    models = [] if lobby else load_models(root / "models" / "manifest.json")
+    models_dir = Path(os.environ.setdefault("TTA_MODELS_DIR", str(root / "models")))
+    models = list(installed_models(models_dir).values()) if not lobby else []
     if args.list_models:
         for model in models:
-            print(f"{model['id']}: {model['title']}")
+            print(f"{model.cli_id}: {model.title}")
         return
-    if not lobby:
-        import torch
-        chosen = next((m for m in models if m["id"] == (args.model or models[0]["id"])), None)
+    if args.model or models:
+        chosen = next((m for m in models if m.cli_id == args.model), None) if args.model else models[0]
         if chosen is None:
             parser.error("unknown model; run --list-models")
-        checkpoint = (root / "models" / chosen["file"]).resolve()
-        if not checkpoint.is_file():
-            parser.error(f"model file not found: {checkpoint}")
-        os.environ["TTA_WEB_AI_CHECKPOINT"] = str(checkpoint)
+        os.environ["TTA_WEB_AI_CHECKPOINT"] = str(chosen.path.resolve())
         os.environ["TTA_WEB_AI_DEVICE"] = "cpu"
-        torch.set_num_threads(1)
-        print(f"Model: {chosen['title']}", flush=True)
+        print(f"Default model: {chosen.title}", flush=True)
     if not frontend.joinpath("index.html").is_file():
         parser.error(f"built web client not found: {frontend}")
     if args.port < 1 or args.port > 65535:

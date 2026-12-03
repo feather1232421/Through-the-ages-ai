@@ -51,7 +51,16 @@ h1, h2 { font-family: Georgia, "Noto Serif SC", serif; }
 .setup-card select, .setup-card input {
   color: #f4ead6; background: #19150f; border: 1px solid #66543a; border-radius: 8px; padding: 10px 12px;
 }
-.seat-config { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 14px; }
+.seat-buttons { margin: 16px 0; padding: 0; border: 0; min-width: 0; }
+.seat-buttons legend { padding: 0; color: #cdbfa8; font-size: .85rem; }
+.setup-card .seat-buttons button, .model-tools button {
+  margin: 6px 6px 0 0; padding: 6px 12px; color: #f4ead6; background: #332a20;
+  border: 1px solid #736044; border-radius: 7px; overflow-wrap: anywhere;
+}
+.setup-card .seat-buttons button[aria-pressed="true"] { background: #694a23; border-color: #e0b761; color: white; }
+.model-tools { margin: 16px 0; }
+.model-tools button { font-size: .82rem; }
+.model-tools small { display: block; margin-top: 6px; color: #cdbfa8; }
 .primary { background: linear-gradient(#c5943d, #9b6825); color: #fff8e8; border: 1px solid #e0b761; border-radius: 8px; padding: 11px 20px; font-weight: 750; }
 .setup-card .primary { width: 100%; margin-top: 24px; }
 .lobby-screen { position: relative; width: min(1100px, calc(100% - 32px)); margin: 28px auto 80px; }

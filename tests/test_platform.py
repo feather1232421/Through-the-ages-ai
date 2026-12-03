@@ -262,3 +262,28 @@ async def test_waiting_room_all_offline_expires_and_old_sweep_cannot_clear_reuse
     })
     server._sweep_room(1, None, old_lifecycle)
     assert server._rooms[1].host_id == host["user_id"]
+
+
+
+@pytest.mark.anyio
+async def test_room_keeps_each_ai_after_seat_shuffle(client, monkeypatch):
+    monkeypatch.setattr(server, "_schedule_ai", lambda *_: None)
+    host = await register(client, "mixed")
+    body = {"password": "room-secret", "player_count": 3, "ai_count": 2}
+    url = "/api/rooms/1"
+    invalid = await client.post(f"{url}/enter", headers=auth(host),
+                                json={**body, "ai_seats": ["rule", "missing"]})
+    assert invalid.status_code == 422
+    created = await client.post(f"{url}/enter", headers=auth(host),
+                                json={**body, "ai_seats": ["random", "rule"]})
+    assert created.json()["ai_names"] == ["随机 AI", "规则 AI"]
+    await client.post(f"{url}/ready", headers=auth(host), json={"ready": True})
+    room = server._rooms[1]
+    room.countdown = 0
+    server._start_room(1, room.countdown_generation)
+    entry = server._matches[room.match_id]
+    assert sorted(entry.seats) == ["human", "random", "rule"]
+    expected = {"human": (server.HumanAgent, "mixed"), "rule": (server.RuleAgent, "规则 AI"),
+                "random": (server.RandomAgent, "随机 AI")}
+    for kind, agent, name in zip(entry.seats, entry.match.agents, entry.player_names):
+        assert (type(agent), name) == expected[kind]

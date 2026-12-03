@@ -1,4 +1,4 @@
-import type { CivilCardCatalog, LegalAction, MatchView, MilitaryCatalog, SeatType } from './types'
+import type { CivilCardCatalog, LegalAction, MatchView, MilitaryCatalog } from './types'
 
 export type SessionStart = MatchView & { seat_token?: string }
 export interface ReplayView {
@@ -38,7 +38,19 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export function createMatch(playerCount: number, seats: SeatType[], seed: number,
+export interface ModelCatalog {
+  models: Array<{ id: string; title: string }>
+  supports_models: boolean
+  can_open_folder: boolean
+}
+export function getModels() { return request<ModelCatalog>('/api/models') }
+export function openModelsFolder() {
+  return request<null>('/api/models/open-folder', {
+    method: 'POST', headers: { 'X-TTA-Open-Folder': '1' },
+  })
+}
+
+export function createMatch(playerCount: number, seats: string[], seed: number,
   playMode: 'hotseat' | 'seated', seatKey?: string) {
   return request<SessionStart>('/api/matches', {
     method: 'POST',
@@ -109,6 +121,7 @@ export interface LobbyRoom {
   status: 'empty' | 'waiting' | 'countdown' | 'running' | 'finished'
   player_count: number
   ai_count: number
+  ai_names: string[]
   host_id: number | null
   members: Array<{ user_id: number; username: string; ready: boolean }>
   countdown_until: number | null
@@ -144,9 +157,9 @@ export function logoutAccount() {
   return accountRequest<{ ok: boolean }>('/api/accounts/logout', { method: 'POST' })
 }
 export function getLobby() { return accountRequest<LobbyView>('/api/lobby') }
-export function enterLobbyRoom(number: number, password: string, playerCount?: number, aiCount = 0) {
+export function enterLobbyRoom(number: number, password: string, playerCount: number, aiSeats: string[]) {
   return accountRequest<LobbyRoom>(`/api/rooms/${number}/enter`, {
-    method: 'POST', body: JSON.stringify({ password, player_count: playerCount, ai_count: aiCount }),
+    method: 'POST', body: JSON.stringify({ password, player_count: playerCount, ai_count: aiSeats.length, ai_seats: aiSeats }),
   })
 }
 export function readyLobbyRoom(number: number, ready: boolean) {

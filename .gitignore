@@ -35,6 +35,7 @@ Thumbs.db
 # Original reference material and generated artifacts
 /rule-book/
 /runs/
+/models/
 /assets/raw/
 /assets/generated/
 /tta/

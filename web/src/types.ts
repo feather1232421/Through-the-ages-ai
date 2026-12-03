@@ -1,4 +1,4 @@
-export type SeatType = 'human' | 'random' | 'model'
+export type SeatType = 'human' | 'random' | 'rule' | 'model'
 export type CivilCardColor = 'brown' | 'gray' | 'green' | 'blue' | 'red' | 'orange' | 'purple' | 'yellow'
 
 export type TerritoryRewardKind = 'science' | 'ore' | 'food' | 'culture' | 'population'

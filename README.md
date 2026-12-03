@@ -28,7 +28,7 @@ cd ..
 
 有多套 Python 环境或自己的模型目录时，将 [paths.sample.json](configs/paths.sample.json) 复制为 `configs/paths.json`。在私有副本中填写 Python、打包解释器、模型、审题数据和数据库的位置。相对路径以仓库根目录为准，Git 忽略私有副本。普通联机开房无需配置这些路径。源码服务仍接受 `TTA_WEB_AI_CHECKPOINT` 和 `TTA_DB_PATH` 覆盖配置。
 
-- 修改网页或使用本机热座、训练模型座位，见[网页开发说明](web/README.md)。联机大厅的 AI 座位使用随机策略。
+- 本机热座和联机建房都可以逐座选择随机 AI 或规则 AI。带推理运行库的版本还支持在双人局选择开服电脑上的模型。安装权重见[开服与模型说明](docs/hosting.md)，修改网页见[网页开发说明](web/README.md)。
 - 查询时代牌表、规则实现、训练设计和历史实验，见[文档导航](docs/README.md)。无界面对局可运行 `python battle.py --players 2 --seed 7`。
 - 验证修改见[测试说明](tests/README.md)。数据来源与格式见[决策数据说明](datasets/README.md)。
 

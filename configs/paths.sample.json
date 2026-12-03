@@ -2,6 +2,7 @@
   "python_path": ".venv/Scripts/python.exe",
   "build_python_path": ".venv/Scripts/python.exe",
   "model_checkpoint": "models/checkpoint.pt",
+  "models_directory": "models",
   "database_path": "data/tta.sqlite3",
   "review_dataset": "runs/data/datasets/my-review",
   "curriculum_dataset": "runs/data/datasets/my-curriculum",

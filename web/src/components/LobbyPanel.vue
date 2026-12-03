@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import type { AccountSession, LobbyView } from '../api'
+import { ref, watch } from 'vue'
+import type { AccountSession, LobbyView, ModelCatalog } from '../api'
+import ModelFolder from './ModelFolder.vue'
+import SeatButtons from './SeatButtons.vue'
 
-defineProps<{
+const props = defineProps<{
   account: AccountSession | null
   lobby: LobbyView | null
   busy: boolean
   error: string
+  catalog: ModelCatalog | null
+  catalogError: string
 }>()
 const emit = defineEmits<{
   authenticate: [username: string, password: string, register: boolean]
   logout: []
-  enter: [number: number, password: string, playerCount: number, aiCount: number]
+  enter: [number: number, password: string, playerCount: number, aiSeats: string[]]
+  refreshModels: []
   leave: [number: number]
   ready: [number: number, ready: boolean]
   resume: [number: number]
@@ -21,7 +26,22 @@ const username = ref('')
 const password = ref('')
 const roomPasswords = ref<Record<number, string>>({})
 const playerCounts = ref<Record<number, number>>({ 1: 2, 2: 2, 3: 2 })
-const aiCounts = ref<Record<number, number>>({ 1: 0, 2: 0, 3: 0 })
+const aiSeats = ref<Record<number, string[]>>({ 1: [], 2: [], 3: [] })
+function setAiCount(room: number, count: number) {
+  aiSeats.value[room] = Array.from({ length: count }, (_, i) => aiSeats.value[room][i] ?? 'random')
+}
+function setCount(room: number, count: number) {
+  playerCounts.value[room] = count
+  setAiCount(room, Math.min(aiSeats.value[room].length, count - 1))
+  if (count !== 2) aiSeats.value[room] = aiSeats.value[room].map(key => key.startsWith('model') ? 'random' : key)
+}
+watch(() => props.catalog, next => {
+  if (!next) return
+  for (const [room, keys] of Object.entries(aiSeats.value)) {
+    aiSeats.value[Number(room)] = keys.map(key => key.startsWith('model') && !next.models.some(m => m.id === key)
+      ? 'random' : key)
+  }
+})
 </script>
 
 <template>
@@ -52,12 +72,14 @@ const aiCounts = ref<Record<number, number>>({ 1: 0, 2: 0, 3: 0 })
         <h2>在线玩家 {{ lobby?.online.length ?? 0 }}/10</h2>
         <span v-for="person in lobby?.online ?? []" :key="person.id" class="lobby-person">{{ person.username }}</span>
       </section>
+      <ModelFolder :catalog="catalog" :error="catalogError" @refresh="emit('refreshModels')" />
       <div class="lobby-rooms">
         <section v-for="room in lobby?.rooms ?? []" :key="room.number" class="setup-card lobby-room">
           <h2>房间 {{ room.number }}</h2>
           <p>
             {{ room.status === 'empty' ? '空闲' : room.status === 'waiting' ? '等待准备' : room.status === 'countdown' ? '即将开始' : room.status === 'finished' ? '对局已结束' : '游戏进行中' }}
             <template v-if="room.status !== 'empty'"> · {{ room.members.length }}/{{ room.player_count - room.ai_count }} 真人 · {{ room.ai_count }} AI</template>
+            <span v-if="room.ai_names?.length">（{{ room.ai_names.join('、') }}）</span>
           </p>
           <div v-if="room.members.length" class="lobby-members">
             <span v-for="member in room.members" :key="member.user_id">
@@ -76,11 +98,19 @@ const aiCounts = ref<Record<number, number>>({ 1: 0, 2: 0, 3: 0 })
           <template v-else-if="room.status === 'empty' || room.status === 'waiting'">
             <label>房间密码<input v-model="roomPasswords[room.number]" type="password" autocomplete="off" minlength="4" /></label>
             <template v-if="room.status === 'empty'">
-              <label>总人数<select v-model.number="playerCounts[room.number]" @change="aiCounts[room.number] = Math.min(aiCounts[room.number], playerCounts[room.number] - 1)"><option :value="2">2</option><option :value="3">3</option><option :value="4">4</option></select></label>
-              <label>AI 数量<select v-model.number="aiCounts[room.number]"><option v-for="count in playerCounts[room.number]" :key="count - 1" :value="count - 1">{{ count - 1 }}</option></select></label>
+              <fieldset class="seat-buttons"><legend>总人数</legend>
+                <button v-for="count in [2, 3, 4]" :key="count" type="button" :aria-pressed="playerCounts[room.number] === count"
+                  @click="setCount(room.number, count)">{{ count }} 人</button>
+              </fieldset>
+              <fieldset class="seat-buttons"><legend>AI 数量</legend>
+                <button v-for="n in playerCounts[room.number]" :key="n" type="button" :aria-pressed="aiSeats[room.number].length === n - 1"
+                  @click="setAiCount(room.number, n - 1)">{{ n - 1 }}</button>
+              </fieldset>
+              <SeatButtons v-for="(_, index) in aiSeats[room.number]" :key="index" v-model="aiSeats[room.number][index]"
+                :label="`AI ${index + 1}`" :count="playerCounts[room.number]" :catalog="catalog" />
             </template>
             <button type="button" :disabled="busy || !roomPasswords[room.number] || room.members.length >= room.player_count - room.ai_count"
-              @click="emit('enter', room.number, roomPasswords[room.number], playerCounts[room.number], aiCounts[room.number])">
+              @click="emit('enter', room.number, roomPasswords[room.number], playerCounts[room.number], aiSeats[room.number])">
               {{ room.status === 'empty' ? '创建房间' : '加入房间' }}
             </button>
           </template>

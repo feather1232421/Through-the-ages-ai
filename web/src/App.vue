@@ -4,7 +4,9 @@ import { ApiError, closeReplay, createMatch, enterLobbyRoom, getLobby, getMatch,
   getReplayStep, importReplay, joinMatch, leaveLobbyRoom,
   loginAccount, logoutAccount, readyLobbyRoom, registerAccount, setAccountToken,
   setSeatToken, submitAction, undo } from './api'
-import type { AccountSession, LobbyView, ReplayView } from './api'
+import { getModels, type ModelCatalog, type AccountSession, type LobbyView, type ReplayView } from './api'
+import SeatButtons from './components/SeatButtons.vue'
+import ModelFolder from './components/ModelFolder.vue'
 import ActionPanel from './components/ActionPanel.vue'
 import LobbyPanel from './components/LobbyPanel.vue'
 import ActionLogDialog from './components/ActionLogDialog.vue'
@@ -19,10 +21,22 @@ import JoanPeekDialog from './components/JoanPeekDialog.vue'
 import KnownEventsDialog from './components/KnownEventsDialog.vue'
 import PlayerPanel from './components/PlayerPanel.vue'
 import ScoreSummary from './components/ScoreSummary.vue'
-import type { ColonizationResult, EventChoiceResult, LegalAction, MatchView, MilitaryHandCard, SeatType } from './types'
+import type { ColonizationResult, EventChoiceResult, LegalAction, MatchView, MilitaryHandCard } from './types'
 
 const playerCount = ref(2)
-const seats = ref<SeatType[]>(['human', 'human'])
+const seats = ref<string[]>(['human', 'human'])
+const catalog = ref<ModelCatalog | null>(null)
+const catalogError = ref('')
+async function refreshModels() {
+  if (match.value || replayPage) return
+  try {
+    const next = await getModels()
+    catalog.value = next
+    catalogError.value = ''
+    seats.value = seats.value.map(key => key.startsWith('model') && !next.models.some(m => m.id === key)
+      ? 'human' : key)
+  } catch { catalogError.value = '模型列表读取失败，请刷新重试。' }
+}
 const seed = ref(7)
 const joinCode = ref('')
 const joinSeat = ref(2)
@@ -203,7 +217,7 @@ let pendingEventReveal = false
 watch(playerCount, count => {
   seats.value = Array.from({ length: count }, (_, index) => {
     const seat = seats.value[index] ?? 'human'
-    return count === 2 || seat !== 'model' ? seat : 'human'
+    return count === 2 || !seat.startsWith('model') ? seat : 'human'
   })
 })
 
@@ -756,9 +770,9 @@ async function signOutAccount() {
   })
 }
 
-async function enterPlatformRoom(number: number, password: string, count: number, aiCount: number) {
+async function enterPlatformRoom(number: number, password: string, count: number, aiSeats: string[]) {
   await perform(async () => {
-    await enterLobbyRoom(number, password, count, aiCount)
+    await enterLobbyRoom(number, password, count, aiSeats)
     await refreshLobby()
   })
 }
@@ -833,6 +847,8 @@ async function joinRoom() {
 
 onMounted(() => {
   if (replayPage) return
+  void refreshModels()
+  window.addEventListener('focus', refreshModels)
   if (!localMode) {
     const storedAccount = localStorage.getItem(accountStorageKey)
     if (storedAccount) {
@@ -890,6 +906,7 @@ onMounted(() => {
   }, 1200)
 })
 onUnmounted(() => {
+  window.removeEventListener('focus', refreshModels)
   window.clearInterval(pollTimer)
   cancelCardLongPress()
 })
@@ -1109,6 +1126,7 @@ async function undoLast() {
     </section>
   </main>
   <LobbyPanel v-else-if="!match && !localMode" :account="account" :lobby="lobby" :busy="busy" :error="error"
+    :catalog="catalog" :catalog-error="catalogError" @refresh-models="refreshModels"
     @authenticate="authenticateAccount" @logout="signOutAccount" @enter="enterPlatformRoom"
     @leave="requestLeavePlatformRoom" @ready="setPlatformReady" @resume="resumePlatformRoom" />
   <main v-else-if="!match" class="setup-screen">
@@ -1117,27 +1135,13 @@ async function undoLast() {
       <h1>本机热座</h1>
       <a class="lobby-local-link" href="/">返回联机大厅</a>
       <a class="lobby-local-link" href="/?replay=1">载入对局回放</a>
-      <p>同一台设备轮流操作；双人局可挑战当前模型。</p>
-
-      <label>
-        玩家人数
-        <select v-model.number="playerCount">
-          <option :value="2">2 人</option>
-          <option :value="3">3 人</option>
-          <option :value="4">4 人</option>
-        </select>
-      </label>
-
-      <div class="seat-config">
-        <label v-for="(_, index) in seats" :key="index">
-          玩家 {{ index + 1 }}
-          <select v-model="seats[index]">
-            <option value="human">真人</option>
-            <option value="random">随机 AI</option>
-            <option v-if="playerCount === 2" value="model">训练模型</option>
-          </select>
-        </label>
-      </div>
+      <fieldset class="seat-buttons"><legend>玩家人数</legend>
+        <button v-for="count in [2, 3, 4]" :key="count" type="button" :aria-pressed="playerCount === count"
+          @click="playerCount = count">{{ count }} 人</button>
+      </fieldset>
+      <SeatButtons v-for="(_, index) in seats" :key="index" v-model="seats[index]"
+        :label="`玩家 ${index + 1}`" human :count="playerCount" :catalog="catalog" />
+      <ModelFolder :catalog="catalog" :error="catalogError" @refresh="refreshModels" />
 
       <label>
         随机种子
@@ -1174,7 +1178,7 @@ async function undoLast() {
         <div class="turn-block">
           <span>{{ match.play_mode === 'seated' ? '我的座位' : '当前玩家' }}</span>
           <b>{{ playerLabel(match.viewer_id) }} <small class="player-order">顺位 {{ match.viewer_id + 1 }}</small></b>
-          <em>当前操作：{{ playerLabel(observation.current_player) }} · {{ match.current_controller === 'human' ? '真人' : match.current_controller === 'model' ? '训练模型' : '随机 AI' }}</em>
+          <em>当前操作：{{ playerLabel(observation.current_player) }}</em>
         </div>
         <div class="phase-block">
           <span>阶段</span>
@@ -1244,7 +1248,7 @@ async function undoLast() {
       <template v-else-if="match.play_mode === 'seated'">
         <strong>对局码：{{ match.match_id }}</strong>
         <span v-for="(seat, index) in match.seat_types" :key="index">
-          玩家 {{ index + 1 }}：{{ seat === 'human' ? match.seat_claimed[index] ? '已领取' : '待领取' : seat === 'model' ? '训练模型' : '随机 AI' }}
+          玩家 {{ index + 1 }}：{{ seat === 'human' ? match.seat_claimed[index] ? '已领取' : '待领取' : playerLabel(index) }}
         </span>
       </template>
       <strong v-else>本机热座</strong>

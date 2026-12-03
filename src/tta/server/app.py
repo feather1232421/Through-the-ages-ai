@@ -6,30 +6,41 @@ from threading import Lock, Timer
 from secrets import choice, compare_digest, randbelow, token_urlsafe
 from pathlib import Path
 from random import Random
+from collections.abc import Callable
+from importlib.util import find_spec
 import json
 import os
+import pickle
 import re
 import time
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from tta.agents import HumanAgent, RandomAgent
+from tta.agents import HumanAgent, RandomAgent, RuleAgent
 from tta.cards.military.catalog import military_catalog
 from tta.engine.actions import action_from_data, action_to_data
 from tta.engine.game import IllegalAction, TTAGame
 from tta.match import MatchFinished, NotHumanSeat, TTAMatch, UndoUnavailable
 from tta.server.accounts import AccountStore
+from tta.server.model_catalog import installed_models, LocalModel
 
 
-SeatType = Literal["human", "random", "model"]
+SeatType = Literal["human", "random", "rule", "model"]
+
+
+@dataclass(frozen=True)
+class Controller:
+    kind: SeatType
+    title: str
+    make_agent: Callable
 
 
 class CreateMatchRequest(BaseModel):
     player_count: Literal[2, 3, 4] = 2
-    seats: list[SeatType] | None = None
+    seats: list[str] | None = None
     seed: int = 0
     starting_player: int = Field(default=0, ge=0)
     play_mode: Literal["hotseat", "seated"] = "hotseat"
@@ -59,6 +70,7 @@ class EnterRoomRequest(BaseModel):
     password: str
     player_count: Literal[2, 3, 4] | None = None
     ai_count: int = Field(default=0, ge=0, le=3)
+    ai_seats: list[str] | None = None
 
 
 class ReadyRequest(BaseModel):
@@ -120,6 +132,7 @@ class Room:
     password_hash: str | None = None
     player_count: int = 2
     ai_count: int = 0
+    ai_controllers: tuple[Controller, ...] = ()
     members: list[int] = field(default_factory=list)
     ready: set[int] = field(default_factory=set)
     countdown: float | None = None
@@ -155,6 +168,7 @@ def _room_view(room: Room, user_id: int | None, names: dict[int, str]) -> dict:
     return {
         "number": room.number, "status": status,
         "player_count": room.player_count, "ai_count": room.ai_count,
+        "ai_names": [controller.title for controller in room.ai_controllers],
         "host_id": room.host_id, "members": [
             {"user_id": member, "username": names.get(member, "离线玩家"),
              "ready": member in room.ready}
@@ -221,18 +235,18 @@ def _start_room(room_number: int, generation: int) -> None:
             return
         if time.time() < room.countdown:
             return
-        seat_order: list[int | None] = [*room.members, *([None] * room.ai_count)]
+        seat_order = [(user, _HUMAN) for user in room.members]
+        seat_order.extend((None, controller) for controller in room.ai_controllers)
         seed = randbelow(2**63)
         Random(seed).shuffle(seat_order)
-        seats: tuple[SeatType, ...] = tuple("random" if user is None else "human"
-                                         for user in seat_order)
-        agents = [RandomAgent(seed + index + 1) if user is None else HumanAgent()
-                  for index, user in enumerate(seat_order)]
+        seats = tuple(controller.kind for _, controller in seat_order)
+        agents = [controller.make_agent(index, seed)
+                  for index, (_, controller) in enumerate(seat_order)]
         entry = MatchEntry(TTAMatch(TTAGame(room.player_count, seed=seed,
                                          starting_player=0), agents), seats, "seated",
-                           tuple(online_names[user] if user is not None else "随机 AI"
-                                 for user in seat_order))
-        for index, user in enumerate(seat_order):
+                           tuple(online_names[user] if user is not None else controller.title
+                                 for user, controller in seat_order))
+        for index, (user, _) in enumerate(seat_order):
             if user is not None:
                 key = token_urlsafe(32)
                 entry.seat_tokens[index] = key
@@ -365,8 +379,8 @@ def _ai_player(entry: MatchEntry) -> int | None:
                  if entry.seats[player_id] != "human"), None)
 
 
-@lru_cache(maxsize=1)
-def _web_model(checkpoint: Path, device: str):
+@lru_cache(maxsize=4)
+def _web_model(checkpoint: Path, device: str, modified_ns: int, size: int):
     import torch
 
     from tta.ai.lite_train import load_inference_checkpoint
@@ -375,20 +389,85 @@ def _web_model(checkpoint: Path, device: str):
     return load_inference_checkpoint(checkpoint, device=device)
 
 
-def _model_agent(player_id: int, seed: int):
-    checkpoint = _configured_path("TTA_WEB_AI_CHECKPOINT", "model_checkpoint",
+def _default_checkpoint() -> Path:
+    return _configured_path("TTA_WEB_AI_CHECKPOINT", "model_checkpoint",
         "runs/experiments/reward-branches-from32-2026-11-16/terminal-gae/checkpoint-iteration-96.pt")
-    if not checkpoint.is_file():
-        raise HTTPException(status_code=503, detail="model checkpoint not found; set TTA_WEB_AI_CHECKPOINT")
+
+
+def _models_dir() -> Path:
+    return _configured_path("TTA_MODELS_DIR", "models_directory", "models")
+
+
+def _catalog() -> dict[str, LocalModel]:
+    if find_spec("torch") is None:
+        return {}
+    models = installed_models(_models_dir())
+    default = _default_checkpoint()
+    if default.is_file() and all(m.path.resolve() != default.resolve() for m in models.values()):
+        models["model"] = LocalModel(default, default.stem, "default")
+    return models
+
+
+_HUMAN = Controller("human", "真人", lambda index, seed: HumanAgent())
+_BUILTINS = {
+    "human": _HUMAN,
+    "random": Controller("random", "随机 AI", lambda index, seed: RandomAgent(seed + index + 1)),
+    "rule": Controller("rule", "规则 AI", lambda index, seed: RuleAgent(seed + index + 1)),
+}
+
+
+def _controller(key: str, player_count: int) -> Controller:
+    if key in _BUILTINS:
+        return _BUILTINS[key]
+    models = _catalog()
+    selected = models.get(key)
+    if key == "model" and selected is None:  # Older clients request the launcher's default.
+        selected = next((m for m in models.values()
+                         if m.path.resolve() == _default_checkpoint().resolve()), None)
+    if selected is None:
+        raise HTTPException(status_code=422, detail="所选 AI 不可用，请刷新模型列表")
+    if player_count != 2:
+        raise HTTPException(status_code=422, detail="训练模型当前仅支持双人局")
+    checkpoint = selected.path
     device = os.environ.get("TTA_WEB_AI_DEVICE", "cpu")
     if device not in ("cpu", "cuda"):
         raise HTTPException(status_code=503, detail="TTA_WEB_AI_DEVICE must be cpu or cuda")
     try:
         from tta.agents.transformer_agent import TransformerAgent
-        model, tensorizer = _web_model(checkpoint.resolve(), device)
-    except (ImportError, OSError, RuntimeError, ValueError, KeyError) as exc:
-        raise HTTPException(status_code=503, detail=f"model checkpoint unavailable: {exc}") from exc
-    return TransformerAgent(player_id, tensorizer, model, seed=seed * 100 + player_id)
+        stat = checkpoint.stat()
+        model, tensorizer = _web_model(checkpoint.resolve(), device, stat.st_mtime_ns, stat.st_size)
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError, EOFError,
+            AttributeError, TypeError, IndexError, pickle.UnpicklingError) as exc:
+        raise HTTPException(status_code=503, detail=f"无法加载模型「{selected.title}」，请检查权重文件") from exc
+    return Controller("model", selected.title, lambda index, seed: TransformerAgent(
+        index, tensorizer, model, seed=(seed * 100 + index) % 2**64))
+
+
+def _local_desktop(request: Request) -> bool:
+    loopback = {"127.0.0.1", "::1", "localhost"}
+    return (os.name == "nt" and request.client is not None
+            and request.client.host in loopback and request.url.hostname in loopback)
+
+
+@app.get("/api/models")
+def list_models(request: Request) -> dict:
+    return {"models": [{"id": key, "title": model.title} for key, model in _catalog().items()],
+            "supports_models": find_spec("torch") is not None,
+            "can_open_folder": _local_desktop(request)}
+
+
+@app.post("/api/models/open-folder", status_code=204)
+def open_model_folder(request: Request) -> Response:
+    if (not _local_desktop(request) or request.headers.get("x-tta-open-folder") != "1"
+            or request.headers.get("sec-fetch-site") == "cross-site"):
+        raise HTTPException(status_code=403, detail="请在开服电脑上打开模型目录")
+    directory = _models_dir().resolve()
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.startfile(directory)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="无法打开模型目录") from exc
+    return Response(status_code=204)
 
 
 def _schedule_ai(entry: MatchEntry) -> None:
@@ -522,6 +601,10 @@ def enter_room(number: int, request: EnterRoomRequest,
                 raise HTTPException(status_code=422, detail="请选择 2～4 人，至少一名真人")
             if len(request.password) < 4:
                 raise HTTPException(status_code=422, detail="房间密码至少 4 个字符")
+            keys = request.ai_seats if request.ai_seats is not None else ["random"] * request.ai_count
+            if len(keys) != request.ai_count or "human" in keys:
+                raise HTTPException(status_code=422, detail="请为每个 AI 座位选择策略")
+            room.ai_controllers = tuple(_controller(key, request.player_count) for key in keys)
             room.host_id = user_id
             room.password_hash = AccountStore._password_hash(request.password)
             room.player_count = request.player_count
@@ -610,7 +693,7 @@ def import_replay(request: ImportReplayRequest) -> dict:
             names = [f"玩家 {index + 1}" for index in range(player_count)]
         seats = metadata.get("seat_types")
         if not isinstance(seats, list) or len(seats) != player_count or any(
-                seat not in {"human", "random", "model"} for seat in seats):
+                seat not in {"human", "random", "rule", "model"} for seat in seats):
             seats = ["model"] * player_count
         if request.viewer_id >= player_count:
             raise ValueError("invalid replay viewer")
@@ -656,20 +739,20 @@ def close_replay(replay_id: str) -> Response:
 def create_match(request: CreateMatchRequest) -> dict:
     if request.starting_player >= request.player_count:
         raise HTTPException(status_code=422, detail="invalid starting player")
-    seats = tuple(request.seats or ["human"] * request.player_count)
-    if len(seats) != request.player_count:
+    keys = request.seats if request.seats is not None else ["human"] * request.player_count
+    if len(keys) != request.player_count:
         raise HTTPException(status_code=422,
                             detail="one seat type is required for each player")
-    if "model" in seats and request.player_count != 2:
-        raise HTTPException(status_code=422, detail="model seats currently support two players only")
-    if request.play_mode == "seated" and "human" not in seats:
+    if request.play_mode == "seated" and "human" not in keys:
         raise HTTPException(status_code=422, detail="seated match needs a human seat")
-    agents = [HumanAgent() if seat == "human" else
-              RandomAgent(request.seed + i + 1) if seat == "random" else
-              _model_agent(i, request.seed) for i, seat in enumerate(seats)]
+    controllers = [_controller(key, request.player_count) for key in keys]
+    seats = tuple(c.kind for c in controllers)
+    agents = [c.make_agent(i, request.seed) for i, c in enumerate(controllers)]
     game = TTAGame(request.player_count, seed=request.seed,
                    starting_player=request.starting_player)
     entry = MatchEntry(TTAMatch(game, agents), seats, request.play_mode,
+                       player_names=tuple(f"玩家 {i + 1}" if c.kind == "human" else c.title
+                                          for i, c in enumerate(controllers)),
                        last_hotseat_viewer=seats.index("human") if "human" in seats else 0)
     if request.play_mode == "seated":
         viewer_id = seats.index("human")
