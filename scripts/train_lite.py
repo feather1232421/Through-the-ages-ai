@@ -12,6 +12,7 @@ import ctypes
 import hashlib
 from functools import partial
 import json
+from math import isfinite
 import multiprocessing as mp
 from pathlib import Path
 import pickle
@@ -50,6 +51,7 @@ def _init_collect_worker(checkpoint: Path, learning_rate: float, device: str) ->
 
 def _collect_worker(seed: int, *, model_state: dict[str, torch.Tensor],
                     max_actions: int, archive_dir: Path,
+                    temperature: float,
                     opening_mode: str = "standard", opening_filter_actions: int, reward_mode: str,
                     economic_scale: float, gae_lambda: float, income_scale: float,
                     value_target: str = "gae",
@@ -68,7 +70,7 @@ def _collect_worker(seed: int, *, model_state: dict[str, torch.Tensor],
                     pack_result: bool = False):
     _COLLECT_MODEL.load_state_dict(model_state)
     result = play_selfplay(
-        _COLLECT_MODEL, _COLLECT_TENSORIZER, seed=seed, max_actions=max_actions,
+        _COLLECT_MODEL, _COLLECT_TENSORIZER, seed=seed, max_actions=max_actions, temperature=temperature,
         archive_dir=archive_dir, opening_filter_actions=opening_filter_actions, opening_mode=opening_mode,
         reward_mode=reward_mode, economic_scale=economic_scale,
         gae_lambda=gae_lambda, income_scale=income_scale, value_target=value_target,
@@ -139,6 +141,7 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
                  eval_seeds: tuple[int, ...], model_seed: int, batch_size: int,
                  epochs: int, max_actions: int, learning_rate: float,
                  checkpoint: Path, report_path: Path, resume: bool = False,
+                 temperature: float | None = None,
                  width: int = 32, heads: int = 4, layers: int = 1,
                  value_hidden_width: int = 0,
                  device: str = "cpu", eval_every: int = 1,
@@ -167,6 +170,8 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
                  random_eval: bool = False,
                  collection_workers: int = 1,
                  persistent_collection_workers: bool = True) -> dict:
+    if temperature is not None and (not isfinite(temperature) or temperature <= 0):
+        raise ValueError("temperature must be positive and finite")
     if value_target not in ("gae", "mc"):
         raise ValueError("value_target must be gae or mc")
     if min(iterations, games_per_iteration, batch_size, epochs, max_actions) <= 0:
@@ -301,7 +306,10 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
             checkpoint, learning_rate=learning_rate, device=device,
         )
         saved_config = {"device": "cpu", "eval_every": 1,
-                        "numeric_mode": tensorizer.numeric_mode, **saved_config}
+                        "numeric_mode": tensorizer.numeric_mode, "temperature": 1.0, **saved_config}
+        if temperature is None:
+            temperature = saved_config["temperature"]
+        config["temperature"] = temperature
         previous_eval_seeds = saved_config["eval_seeds"]
         migration = None
         if saved_config != config and migrate_eval_seeds:
@@ -335,6 +343,9 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
     else:
         if checkpoint.exists() or report_path.exists():
             raise FileExistsError("checkpoint or report exists; use --resume or new paths")
+        if temperature is None:
+            temperature = 3.0
+        config["temperature"] = temperature
         if init_checkpoint is None:
             torch.manual_seed(model_seed)
             tensorizer = create_tensorizer(numeric_mode=numeric_mode)
@@ -399,7 +410,7 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
                      for game_index in range(games_per_iteration)]
             if collection_workers == 1:
                 collected_games = [play_selfplay(
-                    model, tensorizer, seed=seed, max_actions=max_actions,
+                    model, tensorizer, seed=seed, max_actions=max_actions, temperature=temperature,
                     archive_dir=archive_dir,
                     opening_filter_actions=opening_filter_actions, opening_mode=opening_mode,
                     reward_mode=reward_mode, economic_scale=economic_scale,
@@ -424,7 +435,7 @@ def run_training(*, iterations: int, games_per_iteration: int, train_seed: int,
                 model_state = {name: value.detach().cpu() for name, value
                                in model.state_dict().items()}
                 worker = partial(
-                    _collect_worker, model_state=model_state, max_actions=max_actions,
+                    _collect_worker, model_state=model_state, max_actions=max_actions, temperature=temperature,
                     archive_dir=archive_dir,
                     opening_filter_actions=opening_filter_actions, opening_mode=opening_mode,
                     reward_mode=reward_mode, economic_scale=economic_scale,
@@ -507,6 +518,8 @@ def main() -> None:
     parser.add_argument("--train-seed", type=int, default=0)
     parser.add_argument("--eval-seeds", type=int, nargs="+", default=(100,))
     parser.add_argument("--model-seed", type=int, default=17)
+    parser.add_argument("--temperature", type=float,
+                        help="PPO self-play temperature (new runs: 3; resume: saved value)")
     parser.add_argument("--width", type=int, default=32)
     parser.add_argument("--heads", type=int, default=4)
     parser.add_argument("--layers", type=int, default=1)
@@ -597,6 +610,7 @@ def main() -> None:
                               max_actions=args.max_actions,
                               learning_rate=args.learning_rate,
                               checkpoint=args.checkpoint, report_path=args.report,
+                              temperature=args.temperature,
                               resume=args.resume, width=args.width,
                               heads=args.heads, layers=args.layers,
                               value_hidden_width=args.value_hidden_width,

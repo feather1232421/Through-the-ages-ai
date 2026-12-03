@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from math import isfinite
 from pathlib import Path
 from time import perf_counter
 import sys
@@ -84,6 +85,7 @@ class TrainingSample:
     reward: float
     advantage: float | None = None
     prepared_inputs: TransformerInputs | None = None
+    temperature: float = 1.0
 
 
 def create_tensorizer(*, numeric_mode: str = "raw") -> DecisionTensorizer:
@@ -151,6 +153,7 @@ def economic_targets(actors: Sequence[int], old_values: Sequence[float],
 def play_selfplay(model: ActionConditionedTransformer,
                   tensorizer: DecisionTensorizer, *, seed: int,
                   max_actions: int, archive_dir: Path | None = None,
+                  temperature: float = 1.0,
                   opening_filter_actions: int = 0,
                   reward_mode: str = "terminal", economic_scale: float = .03,
                   gae_lambda: float = .95, income_scale: float = .001,
@@ -205,7 +208,7 @@ def play_selfplay(model: ActionConditionedTransformer,
     game = TTAGame(2, seed=seed)
     try:
         return _play_selfplay(model, tensorizer, game=game, seed=seed,
-                              max_actions=max_actions,
+                              max_actions=max_actions, temperature=temperature,
                               opening_filter_actions=opening_filter_actions,
                               reward_mode=reward_mode, economic_scale=economic_scale,
                               gae_lambda=gae_lambda, income_scale=income_scale, value_target=value_target,
@@ -267,6 +270,7 @@ def early_destroy_reward(action: Action, *, action_count: int,
 def _play_selfplay(model: ActionConditionedTransformer,
                    tensorizer: DecisionTensorizer, *, game: TTAGame, seed: int,
                    max_actions: int, opening_filter_actions: int = 0,
+                   temperature: float = 1.0,
                    reward_mode: str = "terminal", economic_scale: float = .03,
                    gae_lambda: float = .95, income_scale: float = .001,
                   value_target: str = "gae",
@@ -285,6 +289,8 @@ def _play_selfplay(model: ActionConditionedTransformer,
                   opening_mode: str = "standard",
                    initial_reward_context: Mapping[str, Any] | None = None,
                    ) -> tuple[list[TrainingSample], dict[str, Any]]:
+    if not isfinite(temperature) or temperature <= 0:
+        raise ValueError("temperature must be positive and finite")
     device = next(model.parameters()).device
     generators = [torch.Generator(device=device).manual_seed(seed * 100 + seat)
                   for seat in range(2)]
@@ -401,7 +407,7 @@ def _play_selfplay(model: ActionConditionedTransformer,
         with torch.inference_mode():
             logits, values = model(inputs)
             action, index, log_probability = sample_action(
-                logits[0], decision, generator=generators[player_id],
+                logits[0] / temperature, decision, generator=generators[player_id],
             )
         steps.append((decision, player_id, index, float(log_probability),
                       float(values[0]), prepared_inputs))
@@ -567,7 +573,7 @@ def _play_selfplay(model: ActionConditionedTransformer,
     if reward_mode == "terminal" and not terminal_gae:
         samples = [TrainingSample(decision, player_id, index, old_log_probability,
                                   old_value, rewards[player_id],
-                                  prepared_inputs=prepared_inputs)
+                                  prepared_inputs=prepared_inputs, temperature=temperature)
                    for decision, player_id, index, old_log_probability, old_value,
                    prepared_inputs in steps]
     else:
@@ -578,10 +584,11 @@ def _play_selfplay(model: ActionConditionedTransformer,
             step_rewards, gae_lambda=gae_lambda, value_target=value_target)
         samples = [TrainingSample(decision, player_id, index, old_log_probability,
                                   old_value, targets[step_index], advantages[step_index],
-                                  prepared_inputs)
+                                  prepared_inputs, temperature=temperature)
                    for step_index, (decision, player_id, index, old_log_probability,
                                     old_value, prepared_inputs) in enumerate(steps)]
     report = {"seed": seed, "actions": len(steps), "value_target": value_target,
+              "temperature": temperature,
               "scores": [player.culture for player in game.players],
               "winner_seats": [row["player_id"] for row in standings if row["rank"] == 1],
               "rewards": list(rewards), "timing": timing,
@@ -708,7 +715,8 @@ def ppo_update(model: ActionConditionedTransformer,
                 inputs = tensorizer.transform([sample.decision for sample in group],
                                               device=device)
             logits, values = model(inputs)
-            log_probs = torch.log_softmax(logits, dim=-1)
+            temperatures = logits.new_tensor([sample.temperature for sample in group])
+            log_probs = torch.log_softmax(logits / temperatures[:, None], dim=-1)
             chosen = torch.tensor([sample.action_index for sample in group],
                                   dtype=torch.long, device=device)
             new_log_probs = log_probs.gather(1, chosen[:, None]).squeeze(1)

@@ -138,9 +138,13 @@ def test_lite_model_updates_and_checkpoint_restores(tmp_path, device,
         for name, tensor in vars(inputs).items():
             assert torch.equal(tensor.cpu(), getattr(cpu_inputs, name))
         logits, values = model(inputs)
-        old_log_probs = torch.log_softmax(logits[0], dim=0)
+        # Replaying each sample at its collection temperature must give ratio 1.
+        temperatures = (1.0, 3.0)
+        old_log_probs = [torch.log_softmax(logits[0] / t, dim=0)
+                         for t in temperatures]
     samples = [TrainingSample(decision, player_id, index,
-                              float(old_log_probs[index]), float(values[0]), reward,
+                              float(old_log_probs[index][index]), float(values[0]), reward,
+                              temperature=temperatures[index],
                               prepared_inputs=cpu_inputs if use_prepared_inputs else None)
                for index, reward in ((0, 0.5), (1, -0.5))]
     optimizer = torch.optim.Adam(model.parameters(), lr=0.0003)
@@ -193,6 +197,7 @@ def test_collection_refreshes_weights_and_closes_on_error(tmp_path, monkeypatch,
             return self
 
         def map(self, worker, seeds):
+            assert worker.keywords["temperature"] == 3.0
             state = worker.keywords["model_state"]
             snapshots.append(next(iter(state.values())).clone())
             if len(snapshots) == 2:
